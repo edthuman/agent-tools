@@ -13,6 +13,14 @@
 #   -C DIR     Run as if started in DIR (default: current directory).
 #   BASE       Base branch. Default: origin/HEAD, falling back to main, then master.
 
+# Edit these to change the colours of the added and removed line counts.
+# Hex RGB, without the leading #. Needs a true colour (24-bit) terminal.
+ADDED_COLOUR="3fb950"
+REMOVED_COLOUR="f85149"
+
+# Hex "rrggbb" -> the escape code parameters for that foreground colour.
+sgr() { printf '38;2;%d;%d;%d' "$((16#${1:0:2}))" "$((16#${1:2:2}))" "$((16#${1:4:2}))"; }
+
 mode=by-file colour=1 dir=. base=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -51,7 +59,8 @@ rows=$(
   done
 )
 
-printf '%s\n' "$rows" | awk -v mode="$mode" -v colour="$colour" '
+printf '%s\n' "$rows" | awk -v mode="$mode" -v colour="$colour" \
+  -v added_sgr="$(sgr "$ADDED_COLOUR")" -v removed_sgr="$(sgr "$REMOVED_COLOUR")" '
 BEGIN { FS = "\t"; ESC = sprintf("%c", 27) }
 NF >= 3 { n++; a[n] = $1; r[n] = $2; p[n] = $3 }
 
@@ -74,15 +83,15 @@ function depth(i,   m, k, j, ok) {
 function spaces(c,   s) { s = ""; while (c-- > 0) s = s " "; return s }
 function left(s, w)  { return s spaces(w - length(s)) }
 function right(s, w) { return spaces(w - length(s)) s }
-function green(s) { return colour ? ESC "[32m" s ESC "[0m" : s }
-function red(s)   { return colour ? ESC "[31m" s ESC "[0m" : s }
+function added(s)   { return colour ? ESC "[" added_sgr "m" s ESC "[0m" : s }
+function removed(s) { return colour ? ESC "[" removed_sgr "m" s ESC "[0m" : s }
 
 END {
   for (i = 1; i <= n; i++) {
     if (a[i] != "-") ta += a[i]
     if (r[i] != "-") tr += r[i]
   }
-  if (mode == "total") { print green("+" ta + 0) " " red("-" tr + 0); exit }
+  if (mode == "total") { print added("+" ta + 0) " " removed("-" tr + 0); exit }
   if (n == 0) { print "No changes"; exit }
 
   for (i = 1; i <= n; i++) {
@@ -96,6 +105,6 @@ END {
     if (length(pr[i]) > wr) wr = length(pr[i])
   }
   for (i = 1; i <= n; i++) {
-    print left(name[i], wn) "  " green(right(pa[i], wa)) "  " red(right(pr[i], wr))
+    print left(name[i], wn) "  " added(right(pa[i], wa)) "  " removed(right(pr[i], wr))
   }
 }'
