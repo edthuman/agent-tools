@@ -49,9 +49,20 @@ fi
 mb=$(git -C "$root" merge-base HEAD "$base" 2>/dev/null) \
   || { echo "diff-size: no merge-base with $base" >&2; exit 1; }
 
-# Rows of "added<TAB>removed<TAB>path". Binary files have "-" for both counts.
+# Rows of "added<TAB>removed<TAB>path<TAB>old path". The old path is only set for
+# renames. Binary files have "-" for both counts.
 rows=$(
-  git -C "$root" -c core.quotepath=off diff --no-renames --numstat "$mb"
+  # With -z, a rename is "added<TAB>removed<TAB>", then the old and new paths,
+  # each ending in NUL. Turn the NULs into newlines and stitch those back together.
+  git -C "$root" diff -z -M --numstat "$mb" | tr '\0' '\n' | awk '
+    function emit(a, r, path, old) { printf "%s\t%s\t%s\t%s\n", a, r, path, old }
+    state == 1 { old = $0; state = 2; next }
+    state == 2 { emit(a, r, $0, old); state = 0; next }
+    {
+      i = index($0, "\t"); rest = substr($0, i + 1); j = index(rest, "\t")
+      a = substr($0, 1, i - 1); r = substr(rest, 1, j - 1); path = substr(rest, j + 1)
+      if (path == "") state = 1; else emit(a, r, path, "")
+    }'
   git -C "$root" -c core.quotepath=off ls-files --others --exclude-standard |
   while IFS= read -r f; do
     counts=$(git -C "$root" diff --no-index --numstat -- /dev/null "$f" | cut -f1,2)
@@ -62,20 +73,26 @@ rows=$(
 printf '%s\n' "$rows" | awk -v mode="$mode" -v colour="$colour" \
   -v added_sgr="$(sgr "$ADDED_COLOUR")" -v removed_sgr="$(sgr "$REMOVED_COLOUR")" '
 BEGIN { FS = "\t"; ESC = sprintf("%c", 27) }
-NF >= 3 { n++; a[n] = $1; r[n] = $2; p[n] = $3 }
+# Every path gets an entry in E, so a rename contributes its old and new paths.
+# Entries are compared to work out how much of each path to show.
+NF >= 3 {
+  n++; a[n] = $1; r[n] = $2
+  E[++ne] = $3; ip[n] = ne
+  if ($4 != "") { E[++ne] = $4; io[n] = ne }
+}
 
 function suf(i, k,   parts, m, s, j) {
-  m = split(p[i], parts, "/"); if (k > m) k = m
+  m = split(E[i], parts, "/"); if (k > m) k = m
   s = parts[m - k + 1]
   for (j = m - k + 2; j <= m; j++) s = s "/" parts[j]
   return s
 }
-# Fewest trailing path components that make file i distinct from the others.
+# Fewest trailing path components that make entry i distinct from the others.
 function depth(i,   m, k, j, ok) {
-  m = split(p[i], tmp, "/")
+  m = split(E[i], tmp, "/")
   for (k = 1; k < m; k++) {
     ok = 1
-    for (j = 1; j <= n; j++) if (j != i && suf(j, k) == suf(i, k)) { ok = 0; break }
+    for (j = 1; j <= ne; j++) if (j != i && suf(j, k) == suf(i, k)) { ok = 0; break }
     if (ok) return k
   }
   return m
@@ -95,7 +112,8 @@ END {
   if (n == 0) { print "No changes"; exit }
 
   for (i = 1; i <= n; i++) {
-    name[i] = suf(i, depth(i))
+    name[i] = suf(ip[i], depth(ip[i]))
+    if (io[i]) name[i] = suf(io[i], depth(io[i])) " > " name[i]
     pa[i] = (a[i] == "-") ? "bin" : "+" a[i]
     pr[i] = (r[i] == "-") ? ""    : "-" r[i]
   }
