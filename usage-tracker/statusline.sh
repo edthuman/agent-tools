@@ -30,6 +30,7 @@ GRADIENT_COLORS=(
 
 input=$(cat)
 
+# Keep width in sync with diff-size/statusline.sh
 WIDTH=$(( ${COLUMNS:-80} - 4 ))
 (( WIDTH < 10 )) && WIDTH=10
 
